@@ -158,6 +158,7 @@ export default GObject.registerClass(
 		}
 
 		updateValues() {
+			this._update_iface_list();
 			const accum: Dictionary<number> = {
 				bytes_in: 0,
 				bytes_out: 0,
