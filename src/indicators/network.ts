@@ -39,7 +39,6 @@ export default GObject.registerClass(
 			collisions: -1,
 		};
 
-		private _nmclient = new NM.Client();
 		private _gtop = new GTop.glibtop_netload();
 		private _last_time = 0;
 		private units = Utils.bitsPerSecond ? 'b/s' : 'B/s';
@@ -135,8 +134,15 @@ export default GObject.registerClass(
 				}
 			);
 
-			this._nmclient?.connect('device-added', this._update_iface_list.bind(this));
-			this._nmclient?.connect('device-removed', this._update_iface_list.bind(this));
+			NM.Client.new_async(null, (_source, res) => {
+				try {
+					const client = NM.Client.new_finish(res);
+					client.connect('device-added', this._update_iface_list.bind(this));
+					client.connect('device-removed', this._update_iface_list.bind(this));
+				} catch (e) {
+					Utils.error('Failed to initialize NM.Client:' + e);
+				}
+			});
 
 			this._update_iface_list();
 			this.enable();
