@@ -39,7 +39,7 @@ export default GObject.registerClass(
 			collisions: -1,
 		};
 
-		private _nmclient = new NM.Client();
+		private _last_devset = '';
 		private _gtop = new GTop.glibtop_netload();
 		private _last_time = 0;
 		private units = Utils.bitsPerSecond ? 'b/s' : 'B/s';
@@ -135,8 +135,15 @@ export default GObject.registerClass(
 				}
 			);
 
-			this._nmclient?.connect('device-added', this._update_iface_list.bind(this));
-			this._nmclient?.connect('device-removed', this._update_iface_list.bind(this));
+			NM.Client.new_async(null, (_source, res) => {
+				try {
+					const client = NM.Client.new_finish(res);
+					client.connect('device-added', this._update_iface_list.bind(this));
+					client.connect('device-removed', this._update_iface_list.bind(this));
+				} catch (e) {
+					Utils.error('Failed to initialize NM.Client:' + e);
+				}
+			});
 
 			this._update_iface_list();
 			this.enable();
@@ -152,6 +159,7 @@ export default GObject.registerClass(
 		}
 
 		updateValues() {
+			this._update_iface_list();
 			const accum: Dictionary<number> = {
 				bytes_in: 0,
 				bytes_out: 0,
@@ -172,13 +180,29 @@ export default GObject.registerClass(
 
 			const time = GLib.get_monotonic_time() * 0.000001024; // seconds
 			const delta = time - this._last_time;
+			const devset = this.devices.join('\n');
+			const membershipChanged = devset !== this._last_devset;
+			this._last_devset = devset;
 			const lambda = 0.9999;
 
 			let value: number;
 
-			if (delta > 0) {
+			if (membershipChanged) {
+				/* The monitored interface set changed (an interface was added,
+				 * removed or renamed). Rebaseline the aggregate and skip that
+				 * single sample, so a tick is never spoiled by the historical
+				 * counters arriving with a moved/renamed interface, nor goes
+				 * negative from the counters that left with a removed one. */
 				for (const propName of ACCUM_PROPERTIES) {
-					this._usage[propName] = (accum[propName] - this._last[propName]) / delta;
+					this._last[propName] = accum[propName];
+				}
+				this._last_time = time;
+			} else if (delta > 0) {
+				for (const propName of ACCUM_PROPERTIES) {
+					this._usage[propName] = Math.max(
+						(accum[propName] - this._last[propName]) / delta,
+						0
+					);
 					this._last[propName] = accum[propName];
 				}
 
